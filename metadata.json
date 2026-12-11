@@ -1,0 +1,6 @@
+{
+  "name": "WireScope",
+  "description": "Wired USB-to-Ethernet and Wi-Fi network discovery, port scanner, VLAN inspector, and vulnerability auditor.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

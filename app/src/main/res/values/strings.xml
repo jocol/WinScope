@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">WireScope</string>
+    <string name="nav_scan">Scan</string>
+    <string name="nav_security">Security</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_history">History</string>
+    <string name="action_scan_network">Scan Network</string>
+    <string name="action_stop_scan">Stop Scan</string>
+    <string name="action_refresh_interfaces">Refresh Interfaces</string>
+    <string name="action_grant_usb">Inspect USB Adapter</string>
+    <string name="action_grant_location">Show Wi-Fi SSID</string>
+    <string name="label_usb_ethernet">USB-to-Ethernet</string>
+    <string name="label_wifi">Wi-Fi</string>
+    <string name="label_vlan">VLAN</string>
+    <string name="empty_devices_title">Ready to Scope Your Network</string>
+    <string name="empty_devices_subtitle">Connect a USB-to-Ethernet adapter for wired switch/VLAN scanning, or scan your active Wi-Fi subnet.</string>
+    <string name="empty_usb_title">No USB Ethernet Adapter Detected</string>
+    <string name="empty_usb_subtitle">Plug a USB-C or OTG RJ45 Ethernet dongle into your phone to inspect wired links, VLAN interfaces, and LAN devices.</string>
+</resources>
