@@ -160,3 +160,36 @@ data class ScanSessionSummary(
     val criticalCount: Int,
     val highCount: Int
 )
+
+data class GpsFix(
+    val latitude: Double,
+    val longitude: Double,
+    val accuracyMeters: Float,
+    val provider: String,
+    val timestampMs: Long
+)
+
+data class WifiAccessPoint(
+    val bssid: String,
+    val ssid: String,
+    val rssiDbm: Int,
+    val frequencyMhz: Int,
+    val channel: Int,
+    val bandLabel: String,
+    val channelWidthLabel: String,
+    val capabilities: String,
+    val securityLabel: String,
+    val manufacturer: String,
+    val latitude: Double?,
+    val longitude: Double?,
+    val accuracyMeters: Float?,
+    val seenCount: Int = 1,
+    val lastSeenMs: Long = System.currentTimeMillis()
+) {
+    val hasGps: Boolean
+        get() = latitude != null && longitude != null
+
+    val isOpenNetwork: Boolean
+        get() = securityLabel == "Open" || securityLabel == "WEP"
+}
+

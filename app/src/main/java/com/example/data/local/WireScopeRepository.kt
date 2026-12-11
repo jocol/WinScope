@@ -7,6 +7,7 @@ import com.example.model.OpenPortInfo
 import com.example.model.ScanSessionSummary
 import com.example.model.VulnerabilityFinding
 import com.example.model.VulnerabilitySeverity
+import com.example.model.WifiAccessPoint
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -34,6 +35,86 @@ class WireScopeRepository(private val dao: WireScopeDao) {
 
     val deviceNotes: Flow<Map<String, DeviceNoteEntity>> = dao.observeDeviceNotes().map { list ->
         list.associateBy { it.deviceKey }
+    }
+
+    val wifiAccessPoints: Flow<List<WifiAccessPoint>> = dao.observeWifiAccessPoints().map { list ->
+        list.map { entity ->
+            WifiAccessPoint(
+                bssid = entity.bssid,
+                ssid = entity.ssid,
+                rssiDbm = entity.rssiDbm,
+                frequencyMhz = entity.frequencyMhz,
+                channel = entity.channel,
+                bandLabel = entity.bandLabel,
+                channelWidthLabel = entity.channelWidthLabel,
+                capabilities = entity.capabilities,
+                securityLabel = entity.securityLabel,
+                manufacturer = entity.manufacturer,
+                latitude = entity.latitude,
+                longitude = entity.longitude,
+                accuracyMeters = entity.accuracyMeters,
+                seenCount = entity.seenCount,
+                lastSeenMs = entity.lastSeenMs
+            )
+        }
+    }
+
+    suspend fun recordWifiScanResults(scanned: List<WifiAccessPoint>) {
+        if (scanned.isEmpty()) return
+        val existingByBssid = dao.getAllWifiAccessPointsOnce().associateBy { it.bssid }
+        val merged = scanned.map { ap ->
+            val prev = existingByBssid[ap.bssid]
+            if (prev == null) {
+                WifiApEntity(
+                    bssid = ap.bssid,
+                    ssid = ap.ssid,
+                    rssiDbm = ap.rssiDbm,
+                    frequencyMhz = ap.frequencyMhz,
+                    channel = ap.channel,
+                    bandLabel = ap.bandLabel,
+                    channelWidthLabel = ap.channelWidthLabel,
+                    capabilities = ap.capabilities,
+                    securityLabel = ap.securityLabel,
+                    manufacturer = ap.manufacturer,
+                    latitude = ap.latitude,
+                    longitude = ap.longitude,
+                    accuracyMeters = ap.accuracyMeters,
+                    seenCount = 1,
+                    lastSeenMs = ap.lastSeenMs
+                )
+            } else {
+                // Keep GPS coordinates from the strongest signal reading (closest to the AP),
+                // or upgrade if previous sighting had no GPS fix.
+                val useNewGps = ap.latitude != null && ap.longitude != null &&
+                    (prev.latitude == null || prev.longitude == null || ap.rssiDbm >= prev.rssiDbm)
+                WifiApEntity(
+                    bssid = ap.bssid,
+                    ssid = ap.ssid.ifBlank { prev.ssid },
+                    rssiDbm = maxOf(ap.rssiDbm, prev.rssiDbm),
+                    frequencyMhz = ap.frequencyMhz,
+                    channel = ap.channel,
+                    bandLabel = ap.bandLabel,
+                    channelWidthLabel = ap.channelWidthLabel,
+                    capabilities = ap.capabilities,
+                    securityLabel = ap.securityLabel,
+                    manufacturer = ap.manufacturer,
+                    latitude = if (useNewGps) ap.latitude else prev.latitude,
+                    longitude = if (useNewGps) ap.longitude else prev.longitude,
+                    accuracyMeters = if (useNewGps) ap.accuracyMeters else prev.accuracyMeters,
+                    seenCount = prev.seenCount + 1,
+                    lastSeenMs = ap.lastSeenMs
+                )
+            }
+        }
+        dao.upsertWifiAccessPoints(merged)
+    }
+
+    suspend fun deleteWifiAccessPoint(bssid: String) {
+        dao.deleteWifiAccessPoint(bssid)
+    }
+
+    suspend fun clearWifiAccessPoints() {
+        dao.clearWifiAccessPoints()
     }
 
     suspend fun saveScanSession(

@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">WireScope</string>
     <string name="nav_scan">Scan</string>
+    <string name="nav_wifi">Wi-Fi</string>
     <string name="nav_security">Security</string>
     <string name="nav_tools">Tools</string>
     <string name="nav_history">History</string>

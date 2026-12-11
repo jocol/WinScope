@@ -28,4 +28,19 @@ interface WireScopeDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertDeviceNote(note: DeviceNoteEntity)
+
+    @Query("SELECT * FROM wifi_ap_observations ORDER BY lastSeenMs DESC, rssiDbm DESC")
+    fun observeWifiAccessPoints(): Flow<List<WifiApEntity>>
+
+    @Query("SELECT * FROM wifi_ap_observations")
+    suspend fun getAllWifiAccessPointsOnce(): List<WifiApEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWifiAccessPoints(aps: List<WifiApEntity>)
+
+    @Query("DELETE FROM wifi_ap_observations WHERE bssid = :bssid")
+    suspend fun deleteWifiAccessPoint(bssid: String)
+
+    @Query("DELETE FROM wifi_ap_observations")
+    suspend fun clearWifiAccessPoints()
 }

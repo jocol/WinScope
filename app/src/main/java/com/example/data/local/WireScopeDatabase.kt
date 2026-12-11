@@ -6,8 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [ScanSessionEntity::class, DeviceNoteEntity::class],
-    version = 1,
+    entities = [ScanSessionEntity::class, DeviceNoteEntity::class, WifiApEntity::class],
+    version = 2,
     exportSchema = false
 )
 abstract class WireScopeDatabase : RoomDatabase() {
@@ -23,7 +23,9 @@ abstract class WireScopeDatabase : RoomDatabase() {
                     context.applicationContext,
                     WireScopeDatabase::class.java,
                     "wirescope_local.db"
-                ).build().also { instance = it }
+                ).fallbackToDestructiveMigration(dropAllTables = true)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

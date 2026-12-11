@@ -12,10 +12,12 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.WifiFind
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.WifiFind
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -30,6 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -49,10 +53,12 @@ import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.ScannerScreen
 import com.example.ui.screens.SecurityAuditScreen
 import com.example.ui.screens.ToolsScreen
+import com.example.ui.screens.WifiScannerScreen
 import com.example.viewmodel.WireScopeViewModel
 
 object WireScopeRoutes {
     const val SCAN = "scan"
+    const val WIFI = "wifi"
     const val SECURITY = "security"
     const val TOOLS = "tools"
     const val HISTORY = "history"
@@ -76,6 +82,13 @@ private val TOP_LEVEL_ITEMS = listOf(
         selectedIcon = Icons.Rounded.Radar,
         unselectedIcon = Icons.Outlined.Radar,
         testTag = "nav_scan"
+    ),
+    TopLevelNavItem(
+        route = WireScopeRoutes.WIFI,
+        labelRes = R.string.nav_wifi,
+        selectedIcon = Icons.Rounded.WifiFind,
+        unselectedIcon = Icons.Outlined.WifiFind,
+        testTag = "nav_wifi"
     ),
     TopLevelNavItem(
         route = WireScopeRoutes.SECURITY,
@@ -123,9 +136,17 @@ fun WireScopeApp(viewModel: WireScopeViewModel = viewModel()) {
     val isToolScanningPorts by viewModel.isToolScanningPorts.collectAsStateWithLifecycle()
     val dnsResults by viewModel.dnsResults.collectAsStateWithLifecycle()
     val isDeviceDeepScanning by viewModel.isDeviceDeepScanning.collectAsStateWithLifecycle()
+    val currentGps by viewModel.currentGps.collectAsStateWithLifecycle()
+    val allWifiAps by viewModel.wifiAccessPoints.collectAsStateWithLifecycle()
+    val filteredWifiAps by viewModel.filteredWifiAps.collectAsStateWithLifecycle()
+    val isWifiScanning by viewModel.isWifiScanning.collectAsStateWithLifecycle()
+    val isContinuousWifiSurvey by viewModel.isContinuousWifiSurvey.collectAsStateWithLifecycle()
+    val wifiSearchQuery by viewModel.wifiSearchQuery.collectAsStateWithLifecycle()
+    val wifiFilter by viewModel.wifiFilter.collectAsStateWithLifecycle()
     val actionFeedback by viewModel.actionFeedback.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
     LaunchedEffect(actionFeedback) {
         actionFeedback?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -233,6 +254,33 @@ fun WireScopeApp(viewModel: WireScopeViewModel = viewModel()) {
                             onSelectFilter = viewModel::selectFilter,
                             onDeviceClick = { device ->
                                 navController.navigate(WireScopeRoutes.deviceDetail(device.ipAddress))
+                            }
+                        )
+                    }
+
+                    composable(WireScopeRoutes.WIFI) {
+                        WifiScannerScreen(
+                            currentGps = currentGps,
+                            wifiAps = filteredWifiAps,
+                            totalWifiCount = allWifiAps.size,
+                            mappedWifiCount = allWifiAps.count { it.hasGps },
+                            isWifiScanning = isWifiScanning,
+                            isContinuousSurvey = isContinuousWifiSurvey,
+                            searchQuery = wifiSearchQuery,
+                            selectedFilter = wifiFilter,
+                            isOsLocationEnabled = viewModel.isOsLocationEnabled(),
+                            onStartWifiSession = viewModel::startWifiGpsSession,
+                            onScanWifiNow = viewModel::scanWifiNow,
+                            onToggleContinuousSurvey = viewModel::toggleContinuousWifiSurvey,
+                            onSearchChange = viewModel::updateWifiSearchQuery,
+                            onSelectFilter = viewModel::selectWifiFilter,
+                            onDeleteAp = viewModel::deleteWifiAp,
+                            onClearSurvey = viewModel::clearWifiSurvey,
+                            generateKmlContent = viewModel::generateKmlExport,
+                            generateCsvContent = viewModel::generateCsvExport,
+                            createShareUri = viewModel::createShareFileUri,
+                            onShowMessage = { msg ->
+                                uiScope.launch { snackbarHostState.showSnackbar(msg) }
                             }
                         )
                     }

@@ -12,20 +12,29 @@ import com.example.model.InterfaceTransport
 import com.example.model.NetworkInterfaceInfo
 import com.example.model.OpenPortInfo
 import com.example.model.PingEntry
+import android.net.Uri
+import androidx.core.content.FileProvider
+import com.example.model.GpsFix
 import com.example.model.ScanProgress
 import com.example.model.ScanSessionSummary
 import com.example.model.UsbEthernetAdapter
+import com.example.model.WifiAccessPoint
+import com.example.network.GoogleMapsExporter
 import com.example.network.NetworkScannerEngine
 import com.example.network.UsbEthernetMonitor
 import com.example.network.VulnerabilityAuditor
+import com.example.network.WifiGpsScanner
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 
 enum class DeviceFilter(val label: String) {
     ALL("All"),
@@ -35,15 +44,27 @@ enum class DeviceFilter(val label: String) {
     IOT("IoT / Printers")
 }
 
+enum class WifiApFilter(val label: String) {
+    ALL("All APs"),
+    MAPPED("With GPS"),
+    OPEN_RISK("Open / WEP"),
+    FIVE_SIX_GHZ("5 / 6 GHz"),
+    TWO_FOUR_GHZ("2.4 GHz")
+}
+
 class WireScopeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = WireScopeDatabase.getInstance(application)
     private val repository = WireScopeRepository(database.wireScopeDao())
     private val monitor = UsbEthernetMonitor(application)
     private val scanner = NetworkScannerEngine(application, monitor)
+    private val wifiGpsScanner = WifiGpsScanner(application)
 
     val usbAdapters: StateFlow<List<UsbEthernetAdapter>> = monitor.usbAdapters
     val interfaces: StateFlow<List<NetworkInterfaceInfo>> = monitor.interfaces
+    val currentGps: StateFlow<GpsFix?> = wifiGpsScanner.currentGps
+    val wifiAccessPoints: StateFlow<List<WifiAccessPoint>> = repository.wifiAccessPoints
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val scanHistory: StateFlow<List<ScanSessionSummary>> = repository.scanHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -139,11 +160,48 @@ class WireScopeViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isDeviceDeepScanning = MutableStateFlow(false)
     val isDeviceDeepScanning: StateFlow<Boolean> = _isDeviceDeepScanning.asStateFlow()
 
+    // Wi-Fi GPS mapper state
+    private val _wifiSearchQuery = MutableStateFlow("")
+    val wifiSearchQuery: StateFlow<String> = _wifiSearchQuery.asStateFlow()
+
+    private val _wifiFilter = MutableStateFlow(WifiApFilter.ALL)
+    val wifiFilter: StateFlow<WifiApFilter> = _wifiFilter.asStateFlow()
+
+    val filteredWifiAps: StateFlow<List<WifiAccessPoint>> = combine(
+        wifiAccessPoints,
+        _wifiSearchQuery,
+        _wifiFilter
+    ) { list, query, filter ->
+        val q = query.trim().lowercase()
+        list.filter { ap ->
+            val matchesFilter = when (filter) {
+                WifiApFilter.ALL -> true
+                WifiApFilter.MAPPED -> ap.hasGps
+                WifiApFilter.OPEN_RISK -> ap.isOpenNetwork
+                WifiApFilter.FIVE_SIX_GHZ -> ap.bandLabel == "5 GHz" || ap.bandLabel == "6 GHz"
+                WifiApFilter.TWO_FOUR_GHZ -> ap.bandLabel == "2.4 GHz"
+            }
+            val matchesQuery = q.isEmpty() ||
+                ap.ssid.lowercase().contains(q) ||
+                ap.bssid.lowercase().contains(q) ||
+                ap.manufacturer.lowercase().contains(q) ||
+                ap.securityLabel.lowercase().contains(q)
+            matchesFilter && matchesQuery
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _isWifiScanning = MutableStateFlow(false)
+    val isWifiScanning: StateFlow<Boolean> = _isWifiScanning.asStateFlow()
+
+    private val _isContinuousWifiSurvey = MutableStateFlow(false)
+    val isContinuousWifiSurvey: StateFlow<Boolean> = _isContinuousWifiSurvey.asStateFlow()
+
     private val _actionFeedback = MutableStateFlow<String?>(null)
     val actionFeedback: StateFlow<String?> = _actionFeedback.asStateFlow()
 
     private var scanJob: Job? = null
     private var pingJob: Job? = null
+    private var continuousWifiJob: Job? = null
 
     init {
         monitor.start()
@@ -152,6 +210,7 @@ class WireScopeViewModel(application: Application) : AndroidViewModel(applicatio
     override fun onCleared() {
         super.onCleared()
         monitor.stop()
+        wifiGpsScanner.stopListening()
     }
 
     fun refreshInterfaces() {
@@ -357,5 +416,100 @@ class WireScopeViewModel(application: Application) : AndroidViewModel(applicatio
         return interfaces.value.any {
             it.transport == InterfaceTransport.USB_ETHERNET || it.transport == InterfaceTransport.VLAN
         } || usbAdapters.value.any { it.isEthernetCandidate }
+    }
+
+    fun startWifiGpsSession() {
+        wifiGpsScanner.startListening { results ->
+            viewModelScope.launch {
+                repository.recordWifiScanResults(results)
+                _isWifiScanning.value = false
+            }
+        }
+    }
+
+    fun scanWifiNow() {
+        wifiGpsScanner.startListening { results ->
+            viewModelScope.launch {
+                repository.recordWifiScanResults(results)
+                _isWifiScanning.value = false
+            }
+        }
+        _isWifiScanning.value = true
+        val (started, immediateResults) = wifiGpsScanner.triggerWifiScan()
+        viewModelScope.launch {
+            if (immediateResults.isNotEmpty()) {
+                repository.recordWifiScanResults(immediateResults)
+            }
+            if (!started) {
+                _isWifiScanning.value = false
+                val msg = if (immediateResults.isNotEmpty()) {
+                    "Updated ${immediateResults.size} Wi-Fi APs (OS scan throttle active)"
+                } else {
+                    "Enable Location & Wi-Fi to scan nearby access points"
+                }
+                _actionFeedback.value = msg
+            } else {
+                // Ensure spinner clears even if OS delays broadcast
+                delay(3500)
+                _isWifiScanning.value = false
+            }
+        }
+    }
+
+    fun toggleContinuousWifiSurvey(enabled: Boolean) {
+        _isContinuousWifiSurvey.value = enabled
+        continuousWifiJob?.cancel()
+        if (enabled) {
+            continuousWifiJob = viewModelScope.launch {
+                while (isActive) {
+                    scanWifiNow()
+                    delay(10_000L)
+                }
+            }
+        }
+    }
+
+    fun updateWifiSearchQuery(query: String) {
+        _wifiSearchQuery.value = query
+    }
+
+    fun selectWifiFilter(filter: WifiApFilter) {
+        _wifiFilter.value = filter
+    }
+
+    fun deleteWifiAp(bssid: String) {
+        viewModelScope.launch {
+            repository.deleteWifiAccessPoint(bssid)
+        }
+    }
+
+    fun clearWifiSurvey() {
+        viewModelScope.launch {
+            repository.clearWifiAccessPoints()
+            _actionFeedback.value = "Cleared Wi-Fi GPS survey log"
+        }
+    }
+
+    fun isOsLocationEnabled(): Boolean = wifiGpsScanner.isLocationEnabledInOs()
+
+    fun generateKmlExport(): String = GoogleMapsExporter.toKml(wifiAccessPoints.value)
+
+    fun generateCsvExport(): String = GoogleMapsExporter.toCsv(wifiAccessPoints.value)
+
+    fun createShareFileUri(isKml: Boolean): Uri? {
+        val aps = wifiAccessPoints.value.filter { it.hasGps }
+        if (aps.isEmpty()) {
+            _actionFeedback.value = "No geolocated Wi-Fi APs to export yet"
+            return null
+        }
+        return runCatching {
+            val app = getApplication<Application>()
+            val exportDir = File(app.cacheDir, "exports").apply { mkdirs() }
+            val fileName = if (isKml) "wirescope_wifi_survey.kml" else "wirescope_wifi_survey.csv"
+            val file = File(exportDir, fileName)
+            val content = if (isKml) GoogleMapsExporter.toKml(aps) else GoogleMapsExporter.toCsv(aps)
+            file.writeText(content, Charsets.UTF_8)
+            FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+        }.getOrNull()
     }
 }
